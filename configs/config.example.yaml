@@ -1,0 +1,19 @@
+# jpipe daemon configuration.
+# Default location: ~/.jpipe/config.yaml (override via `jpipe serve --config <path>`).
+
+port: 9080
+bind: "127.0.0.1"     # localhost only; do not expose without adding auth
+
+jumpservers:
+  # Name → jumpserver definition. The name is what clients use in
+  # `jpipe exec <name>/<asset> '<cmd>'`.
+  5ejs:
+    ssh_alias: 5ejs        # Host alias in ~/.ssh/config
+    menu_prompt: "Opt> "    # The prompt the jumpserver shows for asset selection
+
+session:
+  idle_timeout_sec: 300           # 5 min — idle sessions are evicted + killed
+  max_concurrent: 10              # Hard cap on live sessions
+  spawn_timeout_sec: 30           # Login + asset selection wall-clock budget
+  exec_timeout_default_sec: 60    # Per-command default; overridden by request
+  output_max_bytes: 10485760      # 10 MiB; output beyond this is truncated
