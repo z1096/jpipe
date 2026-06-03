@@ -1,30 +1,38 @@
 # jpipe
 
-把交互式 SSH 跳板（如 JumpServer）封装成 REST API，让命令能从脚本 / CI / Claude 非交互地发起到跳板背后的资产主机。
+把交互式 SSH 跳板（如 JumpServer / Teleport 这类必须 TTY 才能进菜单的）封装成本地 REST API，让命令能从脚本 / CI / Claude 非交互地发起到跳板背后的资产主机。
 
-**状态**：设计阶段。完整设计文档见 [`docs/design.md`](docs/design.md)。
-
-## 一句话定位
-
-- 守护进程（`jpipe serve`）维护与跳板的长连接 + session 池
-- CLI（`jpipe exec <jumper>/<asset> '<cmd>'`）是它的 HTTP client 嬢包
-- 也直接接受 REST 调用（`POST /v1/exec`）
-
-## 使用预览（设计稿）
+## Quickstart
 
 ```bash
-# 启动 daemon
-jpipe serve                # bind 127.0.0.1:9080，读 ~/.jpipe/config.yaml
+# 1. 构建
+make build                              # 产物在 bin/
 
-# 执行命令（跟普通 SSH 一样）
-jpipe exec 5ejs/YA-A-highlight-02 'ls /data'
-jpipe exec 5ejs/YA-A-highlight-02 'ps -ef | grep hl_api'
+# 2. 准备配置
+mkdir -p ~/.jpipe
+cp configs/config.example.yaml ~/.jpipe/config.yaml
+# 编辑 ~/.jpipe/config.yaml，把里面的 5ejs 改成你 ~/.ssh/config 里的真实跳板别名
 
-# REST 调用
-curl -X POST 127.0.0.1:9080/v1/exec \
-  -H 'Content-Type: application/json' \
-  -d '{"jumper":"5ejs","asset":"YA-A-highlight-02","cmd":"ls /data"}'
+# 3. 启动 daemon
+./bin/jpipe serve                       # 前台运行；Ctrl-C 退出
+
+# 4. 在另一个 shell 里执行命令
+./bin/jpipe exec 5ejs/YA-A-highlight-02 'ls /data'
+./bin/jpipe sessions
+./bin/jpipe ping
 ```
+
+## 配置参考
+
+详见 [`docs/config-reference.md`](docs/config-reference.md) 和 [`configs/config.example.yaml`](configs/config.example.yaml)。
+
+## HTTP API
+
+详见 [`docs/api.md`](docs/api.md)。
+
+## 设计
+
+完整设计见 [`docs/design.md`](docs/design.md)。
 
 ## 何时不该用 jpipe
 
@@ -32,10 +40,6 @@ curl -X POST 127.0.0.1:9080/v1/exec \
 - 需要传文件 → 用 scp / rsync
 - 你的跳板支持 SSH ProxyJump → 用 `ssh -J`
 - 跳板和远端都没有 menu 这层 → 你不需要 jpipe，直接 SSH
-
-## 项目结构
-
-详见 [`docs/design.md` §9](docs/design.md#9-仓库目录结构)。
 
 ## License
 
