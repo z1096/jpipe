@@ -1,0 +1,19 @@
+# Binaries
+bin/
+*.exe
+*.out
+
+# Coverage / test artifacts
+*.test
+coverage.out
+coverage.html
+
+# Editor / OS junk
+.idea/
+.vscode/
+.DS_Store
+*.swp
+
+# Local config (don't commit user's real jumpserver credentials)
+.jpipe.yaml
+config.local.yaml
