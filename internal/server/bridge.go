@@ -16,14 +16,13 @@ type SessionSpawner func(ctx context.Context, jumper, asset string) (*session.Se
 
 // PoolBridge wraps *pool.Pool to satisfy PoolAPI.
 type PoolBridge struct {
-	p     *pool.Pool
-	spawn SessionSpawner
+	p *pool.Pool
 }
 
 // NewPoolBridge wires a pool.Pool to a SessionSpawner. The Pool is created
 // here so the bridge fully owns its lifecycle.
 func NewPoolBridge(maxConcurrent int, idleTimeout time.Duration, spawn SessionSpawner) *PoolBridge {
-	pb := &PoolBridge{spawn: spawn}
+	pb := &PoolBridge{}
 	pb.p = pool.New(pool.Config{
 		MaxConcurrent: maxConcurrent,
 		IdleTimeout:   idleTimeout,
