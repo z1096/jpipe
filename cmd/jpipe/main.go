@@ -29,6 +29,7 @@ func main() {
 		newSessionsCmd(),
 		newCloseCmd(),
 		newPingCmd(),
+		newSelftestCmd(),
 	)
 	if err := root.Execute(); err != nil {
 		fmt.Fprintln(os.Stderr, "jpipe: error:", err)
