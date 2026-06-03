@@ -132,16 +132,18 @@ func (s *Session) driveSpawn(ctx context.Context) error {
 	if err := s.readUntil(ctx, []byte(probe), 256*1024); err != nil {
 		return fmt.Errorf("shell_not_ready: %w", err)
 	}
+	// Drain any post-probe bytes left in readCh (typically bash's "$ " prompt)
+	// so they don't bleed into the first Exec's accumulator.
+	s.drainReadCh()
 	return nil
 }
 
 // readUntil drains s.readCh until needle appears, ctx expires, or bytesCap
 // is exceeded. Returned err is non-nil only on timeout / EOF / cap.
 //
-// Must be called only by goroutines that hold execMu (or before NewSession
-// returns, when no concurrent caller exists yet). The single readerLoop
-// goroutine is shared across all consumers, so concurrent readUntil callers
-// would steal bytes from each other.
+// Must not run concurrently with another consumer of readCh. In Exec the
+// caller holds execMu; during construction (driveSpawn) no other consumer
+// exists yet.
 func (s *Session) readUntil(ctx context.Context, needle []byte, bytesCap int) error {
 	var buf bytes.Buffer
 	for {
@@ -169,6 +171,22 @@ func (s *Session) readUntil(ctx context.Context, needle []byte, bytesCap int) er
 type readChunk struct {
 	b   []byte
 	err error
+}
+
+// drainReadCh non-blockingly pulls any currently-available bytes out of
+// readCh and discards them. Used after driveSpawn to drop the shell's
+// prompt residue before the first Exec begins reading.
+func (s *Session) drainReadCh() {
+	for {
+		select {
+		case _, ok := <-s.readCh:
+			if !ok {
+				return
+			}
+		default:
+			return
+		}
+	}
 }
 
 // readerLoop is the single long-lived goroutine that pumps pty bytes into
@@ -216,6 +234,12 @@ func (s *Session) setState(st State) {
 // Exec runs one shell-line command on this session and returns the result.
 // Concurrent callers are serialized.
 //
+// timeout must be positive; zero or negative means the context is already
+// expired before the first byte is written.
+//
+// When ExecResult.Truncated is true, the returned Stdout is the tail of the
+// actual output — the head has been dropped to stay within OutputMax.
+//
 // On any error here (timeout, pty broken, sentinel parse failure) the
 // session transitions to StateDead and must be discarded by the caller.
 func (s *Session) Exec(ctx context.Context, cmd string, timeout time.Duration) (*ExecResult, error) {
@@ -227,10 +251,14 @@ func (s *Session) Exec(ctx context.Context, cmd string, timeout time.Duration) (
 
 	s.setState(StateExecuting)
 	defer func() {
-		// Don't bring back to ready if we marked dead inside.
-		if s.State() == StateExecuting {
-			s.setState(StateReady)
+		// Only bounce back to Ready if we're still Executing — Close() may have
+		// marked us Dead while we were running. Hold stateMu across the
+		// test-and-set so Close cannot race us.
+		s.stateMu.Lock()
+		if s.state == StateExecuting {
+			s.state = StateReady
 		}
+		s.stateMu.Unlock()
 	}()
 
 	deadline := time.Now().Add(timeout)
