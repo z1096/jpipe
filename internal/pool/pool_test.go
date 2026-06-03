@@ -169,3 +169,27 @@ func TestPool_List(t *testing.T) {
 	entries := p.List()
 	assert.Len(t, entries, 2)
 }
+
+func TestPool_GetOrCreate_AfterStop_Errors(t *testing.T) {
+	sp := &fakeSpawner{}
+	p := New(Config{
+		MaxConcurrent: 4,
+		IdleTimeout:   time.Hour,
+		Spawn:         sp.spawn,
+	})
+	p.Stop()
+	_, _, err := p.GetOrCreate(context.Background(), "k")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "stopped")
+}
+
+func TestPool_Stop_Idempotent(t *testing.T) {
+	sp := &fakeSpawner{}
+	p := New(Config{
+		MaxConcurrent: 4,
+		IdleTimeout:   time.Hour,
+		Spawn:         sp.spawn,
+	})
+	p.Stop()
+	p.Stop() // second call must not panic
+}

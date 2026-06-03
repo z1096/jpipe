@@ -9,6 +9,7 @@ package pool
 
 import (
 	"context"
+	"errors"
 	"sort"
 	"sync"
 	"time"
@@ -46,8 +47,10 @@ type Pool struct {
 	items  map[string]*entry
 	create map[string]*sync.Mutex // per-key creation locks
 
-	stopCh chan struct{}
-	stopWg sync.WaitGroup
+	stopped  bool
+	stopOnce sync.Once
+	stopCh   chan struct{}
+	stopWg   sync.WaitGroup
 }
 
 // New returns a pool that immediately starts a background eviction loop.
@@ -64,16 +67,24 @@ func New(cfg Config) *Pool {
 }
 
 // Stop closes every live session and shuts down the background loop.
+// It is idempotent: subsequent calls are no-ops.
 func (p *Pool) Stop() {
-	close(p.stopCh)
-	p.stopWg.Wait()
+	p.stopOnce.Do(func() {
+		// Mark stopped first so GetOrCreate fast-paths fail immediately.
+		p.mu.Lock()
+		p.stopped = true
+		p.mu.Unlock()
 
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	for k, e := range p.items {
-		_ = e.sess.Close()
-		delete(p.items, k)
-	}
+		close(p.stopCh)
+		p.stopWg.Wait()
+
+		p.mu.Lock()
+		defer p.mu.Unlock()
+		for k, e := range p.items {
+			_ = e.sess.Close()
+			delete(p.items, k)
+		}
+	})
 }
 
 // GetOrCreate returns the session for key, creating one if necessary.
@@ -81,6 +92,10 @@ func (p *Pool) Stop() {
 func (p *Pool) GetOrCreate(ctx context.Context, key string) (sess Closer, reused bool, err error) {
 	// Fast path: existing entry under the pool lock.
 	p.mu.Lock()
+	if p.stopped {
+		p.mu.Unlock()
+		return nil, false, errors.New("pool: stopped")
+	}
 	if e, ok := p.items[key]; ok {
 		e.lastUsedAt = time.Now()
 		e.cmdCount++
@@ -100,7 +115,13 @@ func (p *Pool) GetOrCreate(ctx context.Context, key string) (sess Closer, reused
 	defer lk.Unlock()
 
 	// Re-check: someone may have created it while we waited for the lock.
+	// Also check stopped here so a goroutine that raced past the fast path
+	// does not proceed to Spawn into an already-stopped pool.
 	p.mu.Lock()
+	if p.stopped {
+		p.mu.Unlock()
+		return nil, false, errors.New("pool: stopped")
+	}
 	if e, ok := p.items[key]; ok {
 		e.lastUsedAt = time.Now()
 		e.cmdCount++
@@ -172,6 +193,9 @@ func (p *Pool) List() []Entry {
 	return out
 }
 
+// maybeEvictForCapacity evicts the oldest idle entry when the pool is at cap.
+// It currently always returns nil; the error return is reserved for the
+// pool_exhausted error that Task 7 (HTTP layer) will introduce.
 func (p *Pool) maybeEvictForCapacity() error {
 	p.mu.Lock()
 	if len(p.items) < p.cfg.MaxConcurrent {
