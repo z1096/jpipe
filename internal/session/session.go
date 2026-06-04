@@ -6,12 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"os"
-	"os/exec"
 	"sync"
 	"time"
 
-	"github.com/creack/pty"
 	"github.com/sirupsen/logrus"
 )
 
@@ -51,8 +48,7 @@ type Session struct {
 	cfg      SessionConfig
 	sentinel *Sentinel
 
-	cmd *exec.Cmd
-	pty *os.File
+	pty ptyProc
 
 	readCh   chan readChunk
 	closedCh chan struct{}
@@ -96,12 +92,10 @@ func NewSession(ctx context.Context, cfg SessionConfig) (*Session, error) {
 		}),
 	}
 
-	cmd := exec.Command(cfg.Program, cfg.Args...)
-	p, err := pty.Start(cmd)
+	p, err := startPTY(cfg.Program, cfg.Args)
 	if err != nil {
 		return nil, fmt.Errorf("session: pty.Start: %w", err)
 	}
-	s.cmd = cmd
 	s.pty = p
 	go s.readerLoop()
 
@@ -341,11 +335,6 @@ func (s *Session) Close() error {
 
 	if s.pty != nil {
 		_ = s.pty.Close()
-	}
-	if s.cmd != nil && s.cmd.Process != nil {
-		_ = s.cmd.Process.Kill()
-		// Reap to avoid zombies.
-		_, _ = s.cmd.Process.Wait()
 	}
 	return nil
 }
